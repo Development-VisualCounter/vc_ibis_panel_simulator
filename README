@@ -1,0 +1,191 @@
+Requirements: Windows, Python >= 3.11. Dependencies: PySide6, httpx,
+lxml, zeroconf (pytest for development). Entry points: ibis-bench and
+APC_simulator. Install with `python -m pip install -e ".[dev]"` in a
+venv and run the tests with `python -m pytest`. LEEME.md is the
+behaviour reference; docs/2026-12-01-ibis-ip-testbench-design.md holds
+the original design, and LEEME.md wins where they differ.
+
+Banco IBIS-IP
+=============
+
+Discovery (discovery.py, ui/discovery_page.py)
+- Browses _ibisip_http._tcp, _ibisip_http._udp and _ibisip_udp._udp
+  with one zeroconf instance per local IPv4 interface, so each service
+  is tied to the interface it was seen on.
+- Only _ibisip_http._tcp records with an IPv4 address are HTTP
+  capable; the other types are listed with their TXT data only.
+  Link-local 169.254.x.x addresses are used only as a last resort.
+- The interface list shows only interfaces where an IBIS service was
+  seen. The chosen IP is the subscription listener address, not a
+  search filter.
+- Recognised services: DeviceManagementService,
+  PassengerCountingService and DoorStateService. Instance names such
+  as "PassengerCountingService_APC-1" are split into service and
+  device. Unknown announcements get buttons built from their TXT.
+- The services tree groups announcements by IP and shows address,
+  port and TXT records. A service that disappears is marked
+  "(desaparecido)" and its buttons are disabled.
+
+HTTP operations (xmlops.py, client.py)
+- URL: http://{ipv4}:{port}/{path}/{operation} when the TXT record has
+  "path", otherwise http://{ipv4}:{port}/{service}/{operation}.
+- PassengerCountingService: GetAllData (GET, no body),
+  RetrieveSpecificDoorData (POST, DoorID), GetCountingState (POST),
+  StartCounting and StopCounting (POST, DoorIdList), SetCounterData
+  (POST, DoorSetList with DoorID, ObjectClass, In, Out and optional
+  CountQuality).
+- DeviceManagementService: GetDeviceInformation,
+  GetDeviceConfiguration, GetDeviceStatus, GetDeviceErrorMessages,
+  GetServiceInformation and GetServiceStatus, sent as POST with an
+  empty <Service.OperationRequest/> body.
+- DoorStateService: GetDoorOpenStates, GetDoorOperationStates (POST),
+  RetrieveSpecificDoorOpenState and
+  RetrieveSpecificDoorOperationState (POST, DoorID).
+- Requests carry no XML namespace. Responses are read by local name,
+  so the xmlns added by lab servers is accepted.
+- The request editor shows method, URL and body before sending, and
+  sends exactly what it shows. Timeout defaults to 5 s.
+
+Subscriptions (subscribe.py)
+- Subscribe/Unsubscribe buttons for GetAllData, GetCountingState, the
+  DeviceManagement operations and the DoorState operations. Bodies
+  carry Client-IP-Address, ReplyPort and ReplyPath.
+- A local HTTP listener on the chosen IP, port 8765 (configurable),
+  receives the callbacks. If the port cannot be opened, subscriptions
+  are disabled. Only one bench can run at a time because of this port.
+- A subscription is tracked only when the device answers Active=true.
+  Closing the window sends every pending unsubscribe before stopping.
+
+Service pages (ui/apc_page.py, ui/device_page.py, ui/door_page.py)
+- PassengerCounting page: DoorID, object class (Adult/Child), in/out
+  counts and quality for the requests, plus a table of the last data
+  received (door, class, in, out, quality, counting state, open state,
+  operation state and timestamp).
+- DeviceManagement page: name, manufacturer, serial number, class, web
+  address, state, data versions, error messages and services.
+- DoorState page: open and operation state per door.
+- Responses and callbacks fill the page of their service.
+
+Transcript and XSD validation (ui/transcript.py, xsdcheck.py, parse.py)
+- Every request, response and callback is logged with time, URL,
+  HTTP status and body.
+- Optional validation against the VDV 301 XSD files from a folder set
+  in Settings (PassengerCountingService V2.1, DoorStateService V2.1,
+  DeviceManagementService V2.2, with their common and Enumerations
+  includes). The XSD files are not part of this repository. A schema
+  failure is a warning only: the XML is still shown and used.
+
+TimeService / SNTP (sntp.py, ui/sntp_log.py)
+- "Anunciar TimeService" announces TimeService._ibisip_udp._udp.local.
+  on UDP 123 with TXT ver=2.1, sntp-server=<chosen IP> (the VDV
+  301-2-10 key) and timezone=UTC+1, and answers SNTP v3/v4 requests
+  as a stratum 1 "LOCL" server.
+- The Windows Time service (w32time) usually holds UDP 123. The bench
+  stops it while announcing and restarts it afterwards. If Windows
+  refuses, it offers to relaunch itself as administrator.
+- "Solicitudes SNTP" shows every SNTP request and response with peer
+  addresses and decoded timestamps.
+
+GNSS emitter (gnss.py, ui/gnss_dialog.py)
+- "Emitir GNSS" sends GNSSLocationService.Data datagrams by UDP
+  multicast to 224.85.85.85:6004 (the group transitIBISInterface's
+  GnssListenerTask joins), out of the chosen interface with TTL 1:
+  latitude/longitude as Degree + Direction (N/S, E/W),
+  NumberOfSatellites, SignalQuality, SpeedOverGround, GNSSType and
+  GNSSCoordinateSystem (WGS84). No XML namespace.
+- "Posición GNSS" sets latitude, longitude (decimal degrees), speed
+  (km/h) and heading (degrees) as whole numbers, satellites, interval,
+  multicast group and port. The default position is Hannover Hbf.
+- With a speed above 0 the position advances on every datagram along
+  the heading.
+- "Velocidad GNSS (km/h)" in the left panel changes the speed on the
+  fly, without restarting the emission or resetting the position.
+- The status bar shows the outgoing interface, target, current
+  position, speed and datagram count.
+- Note: GnssListenerTask only logs when the received data changes, so
+  a fixed position produces a single log line on the device.
+
+Settings
+- Stored with QSettings (organisation and application "ibis-bench"):
+  last interface, XSD folder, listener port, HTTP timeout, XSD
+  validation toggle and all GNSS values.
+
+
+APC_simulator
+=============
+
+- "Publicar PassengerCountingService" announces
+  PassengerCountingService._ibisip_http._tcp.local. on port 8080 with
+  TXT version=2.1 and host APC-1.local. (editable). Registration uses
+  non-strict mode because the type name contains an underscore.
+- "Buscar TimeService y sincronizar" browses _ibisip_udp._udp, accepts
+  only names containing "TimeService" and queries it over SNTP. The
+  server address comes from the TXT key sntp-server (VDV 301-2-10),
+  falling back to the legacy sntp-host and then to the announced IPv4
+  and port. It shows the UTC time received; it does not change the
+  Windows clock.
+- HTTP on port 8080:
+  - GET  /PassengerCountingService/GetAllData: counts set in the window.
+  - POST /PassengerCountingService/RetrieveSpecificDoorData: the
+    requested door with the window counts, or with the core counts
+    when "Leer conteo del núcleo al pedir una puerta" is checked.
+    Each answer is saved as
+    PassengerCountingService_YYYY-MM-DD_HH-MM-SS.txt in the working
+    directory.
+  - POST StartCounting / StopCounting: DataAccepted, then the core
+    commands.
+  - POST SetCounterData: DataAccepted; when accepted, copies door,
+    class and counts from the request into the window.
+  - Anything else, including GetAllData by POST: 404.
+- "Respuesta del puerto 8080" sets door, class, in, out, quality, open
+  state, operation state and whether data is accepted. When it is
+  not, the text next to the checkbox goes into ErrorInformation.
+- Counting core (TCP 127.0.0.1:90, ASCII terminated by newline and
+  NUL):
+  - start: "get command=00001V0000" and
+    "get command=00011READ_DRMODE0000"; if the door mode is automatic,
+    "get command=00012DRMODEManual0000"
+  - StartCounting: "get command=00001C0000" and "get command=00001I0000"
+  - StopCounting: "get command=00001E0000"
+  - RetrieveSpecificDoorData with the core option:
+    "get command=00002JN0000" (adult = global total minus children)
+  Without a core the simulator keeps answering HTTP from the window
+  values and notes the missing core once.
+- Responses copy the lab server's xmlns="http://www.w3.org/2001/
+  XMLSchema". The structure follows the schema, but a strict
+  validator rejects them for that namespace; the bench reads them
+  anyway.
+
+
+Typical stop
+============
+
+1. POST StartCounting with the door list: the counter accepts, then
+   starts and resets the core.
+2. Doors open; the core accumulates boardings and alightings.
+3. POST StopCounting: the counter accepts and stops the core.
+4. POST RetrieveSpecificDoorData per door: final counts for that door.
+GetAllData is a status read and does not start or stop counting.
+
+
+Tests
+=====
+
+51 pytest tests (1 skipped) covering discovery records and URL
+building, request XML, response parsing, XSD checks, the HTTP client,
+the subscription listener, the SNTP server and announcement, the GNSS
+message format, movement and live speed changes, and the
+APC_simulator HTTP routes, core commands and TimeService address
+selection.
+
+
+Out of scope
+============
+
+The counting core and its protocol beyond the commands above, SFTP
+upload, the VDV 301 PDFs and XSD files, RestartDevice, firmware
+update and the GetAllSubdevice* operations.
+
+The .gitignore excludes the virtual environment, Python caches, build
+output and the PassengerCountingService_*.txt files written by
+APC_simulator.
