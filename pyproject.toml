@@ -1,0 +1,29 @@
+[project]
+name = "ibis-bench"
+version = "0.1.0"
+description = "Banco de pruebas cliente para dispositivos IBIS-IP"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6",
+    "httpx",
+    "lxml",
+    "zeroconf",
+]
+
+[project.scripts]
+ibis-bench = "ibis_bench.__main__:main"
+APC_simulator = "apc_simulator.__main__:main"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

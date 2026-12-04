@@ -1,0 +1,22 @@
+# Python virtual environment
+.venv/
+venv/
+
+# Python build and cache files
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Test cache
+.pytest_cache/
+
+# Files written by APC_simulator on RetrieveSpecificDoorData
+PassengerCountingService_*.txt
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
